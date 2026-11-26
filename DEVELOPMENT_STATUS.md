@@ -1,25 +1,37 @@
 # Backend development status
 
-Status reflects implemented code and available verification evidence. This backend is independently runnable and deployable from the `backend/` repository.
+Status reflects implemented code and verification evidence from 2026-11-26.
 
-| Feature | Frontend | Backend | Database | Tests | Status |
-|---|---|---|---|---|---|
-| Authentication | Login/register client and token use | Password hashing, JWT access tokens, ownership/admin dependencies | Users and admin roles persist through SQLAlchemy migrations | API tests exist; runtime verification currently stalls in this environment | Partial |
-| Projects | Local drafts, account project list/open/save, duplicate, delete, version and conflict controls | Owner-scoped create/list/fetch/update/delete and version snapshot/list/restore; revision-checked updates; deletion removes project-layer rows transactionally | Project documents, image-layer rows, version snapshots, and integer project revisions (`0008`) | Existing direct route tests pass; revision conflict flow not yet independently verified; HTTP client suite remains unverified here | Partial |
-| Image-layer project data | Image Studio edits, fetches, autosaves and exports layers | Typed validation; create/save sync transactionally; list/fetch responses hydrate ordered layer data from relational rows | Stored in project document JSON and mirrored to `project_image_layers` by migration `0006` | Direct create/save/fetch route and relational sync tests pass; HTTP client suite remains unverified in this environment | Partial |
-| Media | Browser IndexedDB plus authenticated cloud uploads/restores and uploaded-copy deletion | Authenticated upload/list/content/delete; deletion checks ownership and coordinates database removal with a staged file rename | Asset metadata rows; file bytes on configured local disk | Upload API tests exist; deletion flow not yet independently verified; full runtime suite not verified here | Partial |
-| Administration | Admin workspace and account tools | Admin-protected reports, organization requests, support, audit, and settings routes | SQLAlchemy records and migrations | Existing API/UI test coverage; runtime suite not verified here | Partial |
-| Video/image/audio processing | Browser preview, timeline editing, local WebM and PNG output | No FFmpeg/Pillow/OpenCV processing pipeline or durable export-job API | No export/job records | Not implemented | Planned |
-| Background jobs and object storage | No job progress UI | No Redis/Celery workers or S3 adapter | No job/object-store tables | Not implemented | Planned |
-| Production database | API client uses versioned REST | PostgreSQL URL support; SQLite development default | Alembic migrations; project documents use JSON | PostgreSQL deployment not exercised here | Partial |
+| Feature | Backend | Database | Verification | Status |
+|---|---|---|---|---|
+| Authentication | Password hashing, JWT access tokens, owner/admin dependencies | Users, admin role | HTTP API tests; browser E2E (wrong password rejected, registration) | Implemented |
+| Projects | Owner-scoped create/list/fetch/update/delete, revision-checked saves (`409` on conflict), version snapshots/restore; deleting a project removes its layers, versions, render jobs and export files | Project JSON, `project_image_layers`, `project_versions`, revisions | API tests; browser E2E save → refresh → reopen → delete | Implemented |
+| Image-editor layers | Typed validation of image, text and shape layers; relational mirror with type-specific JSON properties | Migrations `0006`, `0009`, `0010` | API tests (round trip, validation errors), E2E | Implemented |
+| Media | Authenticated upload (type allowlist, signature checks, size limit), list, content, delete | Metadata rows; bytes on disk under `MEDIA_ROOT` | API tests; E2E uploads of real MP4/PNG/WAV | Implemented |
+| Server rendering | Render jobs for MP4 (H.264/AAC), WebM (VP9/Opus), PNG/JPEG/WebP, M4A/WAV; timeline compositing (tracks, trims, speed, transforms, keyframes, fades, effects, titles/captions with animation), audio mixing (volume, speed with pitch preserved, fades, mute), image-layer composition (blend modes, crop, ellipse mask, text, shapes); progress, cancellation, timeouts, failure messages, download | `render_jobs` (migration `0011`); files under `RENDER_ROOT` | pytest renders real media and probes codecs/duration/dimensions/audio and checks pixels; E2E downloads and inspects MP4 (grayscale effect, audio level), PNG (layer pixel), WAV | Implemented |
+| Background worker | Embedded thread or `python -m app.worker`; atomic job claiming; stale-job detection via heartbeat; graceful SIGTERM | Uses `render_jobs` | E2E run with the embedded worker (SQLite) and the external worker (PostgreSQL 16) | Implemented |
+| PostgreSQL | psycopg URL support | All migrations | `alembic upgrade`/`downgrade`/`upgrade` and the full browser E2E on a local PostgreSQL 16 | Implemented |
+| Administration | Admin-protected reports, organizations, support, audit, settings | SQLAlchemy records | Existing API tests | Implemented (no full RBAC) |
+| Object storage (S3) | Not implemented; local/mounted disk only | — | — | Planned |
 
-## Current verification blocker
+## Verification commands
 
-The backend virtual environment points to Python 3.14. A direct `TestClient` health request does not return in this execution environment, and the HTTP project API test consequently times out before producing a result. The Pydantic schema, direct project route functions, database synchronization tests, Alembic upgrade, Python compilation, and OpenAPI generation were exercised independently. Do not treat HTTP transport/auth integration as verified until the API tests complete in a working runtime.
+```bash
+.venv/bin/python -m pytest                  # 18 tests, including real renders
+.venv/bin/alembic upgrade head
+```
+
+## Known limitations
+
+- Rendering is CPU-bound Python compositing: about 5 s of processing per output second at 1080×1920 on an 8-core machine. Long timelines need patience or reduced resolution.
+- Server text uses system fonts (Liberation/DejaVu on Linux, Arial/Georgia on Windows) unless Manrope is installed or provided through `FONT_DIR`; line wrapping can differ slightly from the browser.
+- No reverse playback, speed ramps, transition library beyond fades, LUTs, or chroma key in the renderer (the editor does not offer them either).
+- Media files must be uploaded to the account before server rendering (the editor does this automatically).
+- Docker images and the Compose `app` profile were not built in this environment (no Docker daemon access); the Windows PowerShell scripts were not executed (no Windows host).
 
 ## Next backend work
 
-1. Run the HTTP tests in a supported, responsive Python environment and fix any failures.
-2. Verify authenticated HTTP create, update, and fetch plus PostgreSQL persistence of image-layer project documents.
-3. Implement asynchronous media processing/export jobs before advertising server-side rendering.
-4. Add durable object storage and production operational controls.
+1. Object storage adapter (S3-compatible) for media and exports, with signed download URLs.
+2. Faster renderer path (FFmpeg filter graphs for static layouts, or GPU compositing) and export presets.
+3. Refresh tokens and rate limiting for uploads and render requests.
+4. Retention policy for old exports and orphaned media.
