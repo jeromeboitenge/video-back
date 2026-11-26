@@ -1,3 +1,5 @@
+# Development database only:      docker compose up -d db
+# Full stack (API + render worker): JWT_SECRET=... docker compose --profile app up -d --build
 services:
   db:
     image: postgres:16-alpine
@@ -14,5 +16,39 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  api:
+    profiles: ["app"]
+    build: .
+    command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment: &app-env
+      ENVIRONMENT: production
+      DATABASE_URL: postgresql+psycopg://frameforge:frameforge@db:5432/frameforge
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a long random value}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      RENDER_WORKER: external
+    ports:
+      - "8000:8000"
+    volumes:
+      - frameforge_media:/srv/frameforge/media
+      - frameforge_renders:/srv/frameforge/renders
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    profiles: ["app"]
+    build: .
+    command: python -m app.worker
+    environment: *app-env
+    volumes:
+      - frameforge_media:/srv/frameforge/media
+      - frameforge_renders:/srv/frameforge/renders
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   frameforge_pg:
+  frameforge_media:
+  frameforge_renders:
