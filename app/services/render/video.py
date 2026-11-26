@@ -22,7 +22,7 @@ from app.services.render.compose import composite, cover_size, parse_color, plac
 from app.services.render.ffmpeg import MediaInfo, RenderError, display_size, ffmpeg_exe, probe, run_ffmpeg
 
 MIN_SPEED, MAX_SPEED = 0.25, 4.0
-VIDEO_FORMATS = {"mp4": "video/mp4", "webm": "video/webm"}
+VIDEO_FORMATS = {"mp4": "video/mp4", "webm": "video/webm", "gif": "image/gif"}
 AUDIO_FORMATS = {"m4a": "audio/mp4", "wav": "audio/wav"}
 QUALITY_CRF = {"mp4": {"high": 18, "standard": 23, "draft": 28}, "webm": {"high": 28, "standard": 33, "draft": 40}}
 
@@ -293,7 +293,68 @@ def render_audio_mix(plan: Plan, destination: Path) -> bool:
     return True
 
 
-# ---- entry point ----
+# ---- compositing ----
+
+class TimelineCompositor:
+    """Draws timeline frames (RGBA) at a fixed output size; shared by video, GIF and still-frame exports."""
+
+    def __init__(self, document: dict, plan: Plan, width: int, height: int, fps: float):
+        canvas = document.get("canvas") or {}
+        design_w = int(canvas.get("width") or 1080)
+        self.width, self.height, self.fps = width, height, fps
+        px = width / design_w
+        self.drawers = [ClipDrawer(item, document, width, height, px, fps) for item in plan.video]
+        self.overlays = []
+        for overlay in document.get("textOverlays") or []:
+            image = render_text_overlay(overlay, width, height, design_w)
+            bbox = image.getbbox()  # composite only the drawn region for static overlays
+            self.overlays.append((overlay, image, image.crop(bbox) if bbox else None, bbox))
+        self.background = parse_color(canvas.get("background"), (21, 22, 25, 255))
+
+    def frame(self, frame_index: int) -> Image.Image:
+        return self.frame_at(frame_index / self.fps, frame_index)
+
+    def frame_at(self, time: float, frame_index: int) -> Image.Image:
+        """Frame at `time`; `frame_index` counts output frames so video readers advance sequentially."""
+        base = Image.new("RGBA", (self.width, self.height), self.background)
+        for drawer in self.drawers:
+            if drawer.start <= time < drawer.end:
+                drawer.draw(base, frame_index, time)
+            elif time >= drawer.end:
+                drawer.close()
+        for overlay, image, region, bbox in self.overlays:
+            start = _num(overlay.get("start"))
+            if region is not None and start <= time < start + _num(overlay.get("duration")):
+                opacity, dy, scale = text_overlay_transform(overlay, time, self.height)
+                if opacity >= 0.999 and dy == 0 and scale == 1:
+                    base.alpha_composite(region, (bbox[0], bbox[1]))
+                else:
+                    place(base, image, self.width / 2, self.height / 2 + dy, scale, 0, opacity)
+        return base
+
+    def close(self) -> None:
+        for drawer in self.drawers:
+            drawer.close()
+
+
+def _output_size(document: dict, options: dict) -> tuple[int, int]:
+    canvas = document.get("canvas") or {}
+    resolution = float(options.get("resolution", 1.0))
+    return _even(int(canvas.get("width") or 1080) * resolution), _even(int(canvas.get("height") or 1920) * resolution)
+
+
+def _resolve(plan: Plan, items: list[PlanItem], resolve_asset: Callable[[dict], Path]) -> None:
+    for item in items:
+        if item.path is None:
+            item.path = resolve_asset(item.asset)
+        if item.info is None and item.asset.get("kind") != "image":
+            item.info = probe(item.path)
+
+
+# ---- entry points ----
+
+GIF_MAX_FPS = 15
+
 
 def render_timeline(
     document: dict,
@@ -305,20 +366,14 @@ def render_timeline(
     should_cancel: Callable[[], bool],
 ) -> None:
     plan = build_plan(document)
-    canvas = document.get("canvas") or {}
-    design_w, design_h = int(canvas.get("width") or 1080), int(canvas.get("height") or 1920)
-    resolution = float(options.get("resolution", 1.0))
-    width, height = _even(design_w * resolution), _even(design_h * resolution)
-    px = width / design_w
+    width, height = _output_size(document, options)
     fps = float(options.get("fps") or plan.fps)
+    if output_format == "gif":
+        fps = min(fps, GIF_MAX_FPS)
     audio_only = output_format in AUDIO_FORMATS
-    include_audio = audio_only or options.get("include_audio", True)
+    include_audio = audio_only or (output_format != "gif" and options.get("include_audio", True))
     audio_items = [*plan.audio, *[i for i in plan.video if i.asset.get("kind") == "video"]] if include_audio else []
-    for item in [*([] if audio_only else plan.video), *audio_items]:
-        if item.path is None:
-            item.path = resolve_asset(item.asset)
-        if item.info is None and item.asset.get("kind") != "image":
-            item.info = probe(item.path)
+    _resolve(plan, [*([] if audio_only else plan.video), *audio_items], resolve_asset)
 
     with tempfile.TemporaryDirectory(prefix="frameforge-render-") as tmp:
         audio_path = Path(tmp) / "mix.wav"
@@ -333,59 +388,40 @@ def render_timeline(
             return
         if output_format not in VIDEO_FORMATS:
             raise RenderError(f"Unsupported video format: {output_format}")
-        crf = QUALITY_CRF[output_format].get(options.get("quality", "standard"), QUALITY_CRF[output_format]["standard"])
-        video_codec = (["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart"] if output_format == "mp4"
-                       else ["-c:v", "libvpx-vp9", "-crf", str(crf), "-b:v", "0", "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-pix_fmt", "yuv420p"])
-        audio_codec = (["-c:a", "aac", "-b:a", "192k"] if output_format == "mp4" else ["-c:a", "libopus", "-b:a", "160k"]) if has_audio else []
+        raw_input = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", f"{fps:.6f}", "-i", "-"]
+        if output_format == "gif":
+            # Encode an intermediate lossless-ish video, then build an optimised palette for the GIF.
+            target = Path(tmp) / "frames.mkv"
+            encode_args = [*raw_input, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12", "-pix_fmt", "yuv444p", str(target)]
+        else:
+            target = destination
+            crf = QUALITY_CRF[output_format].get(options.get("quality", "standard"), QUALITY_CRF[output_format]["standard"])
+            video_codec = (["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-pix_fmt", "yuv420p", "-movflags", "+faststart"] if output_format == "mp4"
+                           else ["-c:v", "libvpx-vp9", "-crf", str(crf), "-b:v", "0", "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-pix_fmt", "yuv420p"])
+            audio_codec = (["-c:a", "aac", "-b:a", "192k"] if output_format == "mp4" else ["-c:a", "libopus", "-b:a", "160k"]) if has_audio else []
+            encode_args = [*raw_input, *(["-i", str(audio_path)] if has_audio else []), "-map", "0:v", *(["-map", "1:a"] if has_audio else []),
+                           *video_codec, *audio_codec, "-t", f"{plan.duration:.6f}", str(destination)]
         total_frames = max(1, math.ceil(plan.duration * fps - 1e-9))
         log_path = Path(tmp) / "encoder.log"
+        progress_share = 0.85 if output_format == "gif" else 0.93
         with open(log_path, "wb") as log:
-            encoder = subprocess.Popen(
-                [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
-                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}", "-r", f"{fps:.6f}", "-i", "-",
-                 *(["-i", str(audio_path)] if has_audio else []),
-                 "-map", "0:v", *(["-map", "1:a"] if has_audio else []),
-                 *video_codec, *audio_codec, "-t", f"{plan.duration:.6f}", str(destination)],
-                stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log,
-            )
-            drawers = [ClipDrawer(item, document, width, height, px, fps) for item in plan.video]
-            overlays = []
-            for overlay in document.get("textOverlays") or []:
-                image = render_text_overlay(overlay, width, height, design_w)
-                bbox = image.getbbox()  # composite only the drawn region for static overlays
-                overlays.append((overlay, image, image.crop(bbox) if bbox else None, bbox))
-            background = parse_color(canvas.get("background"), (21, 22, 25, 255))
+            encoder = subprocess.Popen([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", *encode_args], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+            compositor = TimelineCompositor(document, plan, width, height, fps)
             try:
                 for frame_index in range(total_frames):
                     if frame_index % 10 == 0 and should_cancel():
                         raise RenderCancelled()
-                    time = frame_index / fps
-                    base = Image.new("RGBA", (width, height), background)
-                    for drawer in drawers:
-                        if drawer.start <= time < drawer.end:
-                            drawer.draw(base, frame_index, time)
-                        elif time >= drawer.end:
-                            drawer.close()
-                    for overlay, image, region, bbox in overlays:
-                        start = _num(overlay.get("start"))
-                        if region is not None and start <= time < start + _num(overlay.get("duration")):
-                            opacity, dy, scale = text_overlay_transform(overlay, time, height)
-                            if opacity >= 0.999 and dy == 0 and scale == 1:
-                                base.alpha_composite(region, (bbox[0], bbox[1]))
-                            else:
-                                place(base, image, width / 2, height / 2 + dy, scale, 0, opacity)
                     try:
-                        encoder.stdin.write(base.convert("RGB").tobytes())
+                        encoder.stdin.write(compositor.frame(frame_index).convert("RGB").tobytes())
                     except BrokenPipeError:
                         break
                     if frame_index % 5 == 0:
-                        on_progress(0.05 + 0.93 * (frame_index + 1) / total_frames)
+                        on_progress(0.05 + progress_share * (frame_index + 1) / total_frames)
             except BaseException:
                 encoder.kill()
                 raise
             finally:
-                for drawer in drawers:
-                    drawer.close()
+                compositor.close()
                 if encoder.stdin and not encoder.stdin.closed:
                     try:
                         encoder.stdin.close()
@@ -395,4 +431,23 @@ def render_timeline(
         if code != 0:
             detail = log_path.read_text(errors="replace").strip().splitlines()[-3:]
             raise RenderError("Video encoding failed: " + " | ".join(detail))
+        if output_format == "gif":
+            colors = {"high": 256, "standard": 192, "draft": 96}.get(options.get("quality", "standard"), 192)
+            run_ffmpeg(["-i", str(target), "-filter_complex",
+                        f"[0:v]split[a][b];[a]palettegen=max_colors={colors}:stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a:diff_mode=rectangle",
+                        "-loop", "0", str(destination)], timeout=900)
         on_progress(0.99)
+
+
+def render_frame(document: dict, resolve_asset: Callable[[dict], Path], options: dict) -> Image.Image:
+    """Composite the timeline at `options["time"]` seconds into a single RGBA image."""
+    plan = build_plan(document)
+    width, height = _output_size(document, options)
+    time = min(max(0.0, float(options.get("time") or 0)), max(0.0, plan.duration - 1e-3))
+    fps = plan.fps
+    _resolve(plan, plan.video, resolve_asset)
+    compositor = TimelineCompositor(document, plan, width, height, fps)
+    try:
+        return compositor.frame_at(time, 0)  # readers start decoding at `time`
+    finally:
+        compositor.close()
