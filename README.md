@@ -32,7 +32,7 @@ Media uploads are stored under `MEDIA_ROOT` (default `./media`, limit `MEDIA_MAX
 - `RENDER_WORKER=embedded` (default): a worker thread inside the API process;
 - `RENDER_WORKER=external`: separate `python -m app.worker` processes (recommended in production; several may run).
 
-FFmpeg is located through `FFMPEG_PATH`, then `PATH`, then the static binary bundled with the `imageio-ffmpeg` dependency. Titles and text layers use system fonts (Liberation/DejaVu on Linux, Arial/Georgia on Windows); put Manrope `.ttf` files in `FONT_DIR` to match the editor's default font exactly.
+FFmpeg is located through `FFMPEG_PATH`, then `PATH`, then the static binary bundled with the `imageio-ffmpeg` dependency. Titles and text layers in the editor's default font use the bundled Manrope variable font (SIL Open Font License, `app/services/render/font_files/`). Arial and Georgia map to Arial/Georgia on Windows and Liberation Sans/Serif or DejaVu on Linux; `FONT_DIR` adds more fonts. Manrope has no italic face, so italic Manrope text uses the sans-serif italic fallback.
 
 ## Other notes
 
