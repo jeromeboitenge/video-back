@@ -12,6 +12,7 @@ class ImageLayer(BaseModel):
     locked: bool = False
     opacity: float = Field(default=1, ge=0, le=1)
     blendMode: Literal["normal", "multiply", "screen", "overlay"] = "normal"
+    mask: Literal["none", "ellipse"] = "none"
     x: float = Field(default=0, ge=-100000, le=100000)
     y: float = Field(default=0, ge=-100000, le=100000)
     scale: float = Field(default=1, ge=0.1, le=5)

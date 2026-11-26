@@ -22,6 +22,7 @@ class ProjectImageLayer(Base):
     locked: Mapped[bool] = mapped_column(Boolean, nullable=False)
     opacity: Mapped[float] = mapped_column(Float, nullable=False)
     blend_mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    mask: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
     x: Mapped[float] = mapped_column(Float, nullable=False)
     y: Mapped[float] = mapped_column(Float, nullable=False)
     scale: Mapped[float] = mapped_column(Float, nullable=False)
