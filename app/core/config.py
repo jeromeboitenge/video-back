@@ -13,6 +13,17 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     media_root: str = "./media"
     media_max_bytes: int = 524288000
+    # Rendering: exports are written under RENDER_ROOT; FFmpeg is found via FFMPEG_PATH,
+    # then the system PATH, then the binary bundled with the imageio-ffmpeg package.
+    render_root: str = "./renders"
+    ffmpeg_path: str = ""
+    ffprobe_path: str = ""
+    font_dir: str = ""
+    # "embedded" runs render jobs in a thread inside the API process; "external" expects
+    # `python -m app.worker` to be running; "off" only queues jobs.
+    render_worker: str = "embedded"
+    render_poll_seconds: float = 1.0
+    render_max_seconds: int = 1800
 
     @model_validator(mode="after")
     def validate_runtime_security(self):
@@ -26,6 +37,8 @@ class Settings(BaseSettings):
             raise ValueError("Production deployments must use a non-SQLite database URL")
         if env in {"production", "staging"} and "*" in self.cors_origins:
             raise ValueError("CORS_ORIGINS cannot include wildcard '*' in production-like environments")
+        if self.render_worker not in {"embedded", "external", "off"}:
+            raise ValueError("RENDER_WORKER must be one of: embedded, external, off")
         return self
 
     @property
