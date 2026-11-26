@@ -16,5 +16,8 @@ postgres = ["psycopg[binary]>=3.2,<4"]
 [tool.setuptools.packages.find]
 include = ["app*"]
 
+[tool.setuptools.package-data]
+"app.services.render" = ["font_files/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
