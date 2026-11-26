@@ -23,6 +23,16 @@ def required_image_assets(document: dict, options: dict) -> list[str]:
     raise RenderError("Add image layers or choose an image asset to export.")
 
 
+def save_image(result: Image.Image, destination: Path, output_format: str, options: dict) -> None:
+    quality = QUALITY.get(options.get("quality", "standard"), 88)
+    if output_format == "jpeg":
+        result.convert("RGB").save(destination, "JPEG", quality=quality, optimize=True)
+    elif output_format == "webp":
+        result.save(destination, "WEBP", quality=quality)
+    else:
+        result.save(destination, "PNG", optimize=False)
+
+
 def render_image(document: dict, resolve_asset: Callable[[dict], Path], destination: Path, output_format: str, options: dict) -> None:
     if output_format not in IMAGE_FORMATS:
         raise RenderError(f"Unsupported image format: {output_format}")
@@ -63,10 +73,4 @@ def render_image(document: dict, resolve_asset: Callable[[dict], Path], destinat
             flat = Image.new("RGBA", result.size, background)
             flat.alpha_composite(result)
             result = flat
-    quality = QUALITY.get(options.get("quality", "standard"), 88)
-    if output_format == "jpeg":
-        result.convert("RGB").save(destination, "JPEG", quality=quality, optimize=True)
-    elif output_format == "webp":
-        result.save(destination, "WEBP", quality=quality)
-    else:
-        result.save(destination, "PNG", optimize=False)
+    save_image(result, destination, output_format, options)
