@@ -1,3 +1,8 @@
+import os
+
+os.environ.setdefault("RENDER_WORKER", "off")
+os.environ.setdefault("ENVIRONMENT", "test")
+
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -27,9 +32,15 @@ def isolated_test_database():
 
     app.dependency_overrides[get_db] = override_get_db
     test_db = test_session()
+    test_db.info["session_factory"] = test_session
     try:
         yield test_db
     finally:
         test_db.close()
         app.dependency_overrides.pop(get_db, None)
         test_engine.dispose()
+
+
+@pytest.fixture
+def session_factory(isolated_test_database):
+    return isolated_test_database.info["session_factory"]
