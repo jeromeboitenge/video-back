@@ -9,6 +9,9 @@ from PIL import ImageFont
 
 from app.core.config import settings
 
+# Manrope (the editor's default font, SIL Open Font License) ships with the API as a variable font.
+BUNDLED_DIR = Path(__file__).parent / "font_files"
+BUNDLED_MANROPE = BUNDLED_DIR / "Manrope-Variable.ttf"
 SEARCH_DIRS = ["/usr/share/fonts", "/usr/local/share/fonts", str(Path.home() / ".fonts"), str(Path.home() / ".local/share/fonts"), "C:/Windows/Fonts", "/Library/Fonts", "/System/Library/Fonts", "/System/Library/Fonts/Supplemental"]
 
 # (regular, bold, italic, bold-italic) file names in preference order.
@@ -31,7 +34,7 @@ SERIF = [
 @lru_cache(maxsize=1)
 def _font_index() -> dict[str, str]:
     index: dict[str, str] = {}
-    dirs = ([settings.font_dir] if settings.font_dir else []) + [str(Path(__file__).parent / "fonts")] + SEARCH_DIRS
+    dirs = ([settings.font_dir] if settings.font_dir else []) + [str(BUNDLED_DIR)] + SEARCH_DIRS
     for directory in dirs:
         if not directory or not os.path.isdir(directory):
             continue
@@ -58,6 +61,15 @@ def font_path(family: str | None, bold: bool, italic: bool) -> str | None:
 @lru_cache(maxsize=64)
 def load_font(family: str | None, bold: bool, italic: bool, size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     size = max(1, int(size))
+    index = _font_index()
+    # Manrope has no italic face (browsers synthesize one), so italic text uses the italic fallback chain.
+    if family in (None, "Manrope") and not italic and "manrope-regular.ttf" not in index and BUNDLED_MANROPE.is_file():
+        font = ImageFont.truetype(str(BUNDLED_MANROPE), size)
+        try:
+            font.set_variation_by_name("Bold" if bold else "Regular")
+        except (OSError, ValueError):
+            pass
+        return font
     path = font_path(family, bold, italic)
     if path:
         return ImageFont.truetype(path, size)
