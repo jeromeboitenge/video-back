@@ -31,7 +31,7 @@ def create_render(project_id: str, payload: RenderRequest, user: User = Depends(
     document = dict(project.document or {})
     options = payload.options()
     try:
-        resolve_cloud_assets(db, user.id, document, required_asset_ids(document, payload.kind, options))
+        resolve_cloud_assets(db, user.id, document, required_asset_ids(document, payload.kind, {**options, "format": payload.format}))
     except RenderError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     job = RenderJob(owner_id=user.id, project_id=project.id, project_revision=project.revision, kind=payload.kind,
