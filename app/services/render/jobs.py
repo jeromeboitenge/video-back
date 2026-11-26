@@ -17,12 +17,12 @@ from app.models.media_asset import MediaAsset
 from app.models.render_job import RenderJob
 from app.services.media_storage import media_path
 from app.services.render.ffmpeg import RenderError, probe
-from app.services.render.image import IMAGE_FORMATS, render_image, required_image_assets
-from app.services.render.video import AUDIO_FORMATS, VIDEO_FORMATS, RenderCancelled, build_plan, render_timeline
+from app.services.render.image import IMAGE_FORMATS, render_image, required_image_assets, save_image
+from app.services.render.video import AUDIO_FORMATS, VIDEO_FORMATS, RenderCancelled, build_plan, render_frame, render_timeline
 
 logger = logging.getLogger(__name__)
-FORMATS = {"video": VIDEO_FORMATS, "image": IMAGE_FORMATS, "audio": AUDIO_FORMATS}
-EXTENSIONS = {"mp4": ".mp4", "webm": ".webm", "png": ".png", "jpeg": ".jpg", "webp": ".webp", "m4a": ".m4a", "wav": ".wav"}
+FORMATS = {"video": VIDEO_FORMATS, "image": IMAGE_FORMATS, "frame": IMAGE_FORMATS, "audio": AUDIO_FORMATS}
+EXTENSIONS = {"gif": ".gif", "mp4": ".mp4", "webm": ".webm", "png": ".png", "jpeg": ".jpg", "webp": ".webp", "m4a": ".m4a", "wav": ".wav"}
 STALE_AFTER = timedelta(seconds=300)
 wake_event = threading.Event()
 
@@ -45,6 +45,8 @@ def required_asset_ids(document: dict, kind: str, options: dict) -> list[str]:
     plan = build_plan(document)
     if kind == "audio":
         items = [*plan.audio, *[i for i in plan.video if i.asset.get("kind") == "video"]]
+    elif kind == "frame" or (kind == "video" and options.get("format") == "gif"):
+        items = plan.video
     else:
         items = [*plan.video, *(plan.audio if options.get("include_audio", True) else [])]
     return sorted({item.asset["id"] for item in items})
@@ -125,15 +127,18 @@ def process_job(job_id: str, factory: sessionmaker = SessionLocal) -> None:
 
     try:
         with factory() as db:
-            paths = resolve_cloud_assets(db, owner_id, document, required_asset_ids(document, kind, options))
+            paths = resolve_cloud_assets(db, owner_id, document, required_asset_ids(document, kind, {**options, "format": fmt}))
 
         def resolve(asset: dict) -> Path:
             if asset["id"] not in paths:
                 raise RenderError(f'"{asset.get("name")}" is not available on the server.')
             return paths[asset["id"]]
 
-        if kind == "image":
-            render_image(document, resolve, partial, fmt, options)
+        if kind in {"image", "frame"}:
+            if kind == "frame":
+                save_image(render_frame(document, resolve, options), partial, fmt, options)
+            else:
+                render_image(document, resolve, partial, fmt, options)
             with Image.open(partial) as check:
                 check.verify()
             with Image.open(partial) as check:
@@ -141,7 +146,7 @@ def process_job(job_id: str, factory: sessionmaker = SessionLocal) -> None:
         else:
             render_timeline(document, resolve, partial, fmt, options, on_progress, should_cancel)
             info = probe(partial).as_dict()
-            if kind == "video" and not info.get("has_video"):
+            if kind == "video" and fmt != "gif" and not info.get("has_video"):
                 raise RenderError("The encoder produced a file without a video stream.")
         partial.replace(destination)
         safe_name = "".join(ch for ch in project_name if ch.isalnum() or ch in " -_").strip() or "export"
