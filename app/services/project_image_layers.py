@@ -22,7 +22,9 @@ def sync_project_image_layers(db: Session, project_id: str, layers: list[ImageLa
         values = {
             "project_id": project_id,
             "layer_id": layer.id,
+            "layer_type": layer.type,
             "asset_id": layer.assetId,
+            "properties": layer.properties() or None,
             "position": position,
             "name": layer.name,
             "visible": layer.visible,
@@ -47,9 +49,9 @@ def sync_project_image_layers(db: Session, project_id: str, layers: list[ImageLa
 
 
 def image_layer_response(row: ProjectImageLayer) -> dict[str, object]:
-    return {
+    layer: dict[str, object] = {
         "id": row.layer_id,
-        "assetId": row.asset_id,
+        "type": row.layer_type or "image",
         "name": row.name,
         "visible": row.visible,
         "locked": row.locked,
@@ -65,6 +67,10 @@ def image_layer_response(row: ProjectImageLayer) -> dict[str, object]:
         "cropRight": row.crop_right,
         "cropBottom": row.crop_bottom,
     }
+    if row.asset_id is not None:
+        layer["assetId"] = row.asset_id
+    layer.update(row.properties or {})
+    return layer
 
 
 def project_response(project, layer_rows: list[ProjectImageLayer]) -> dict[str, object]:
