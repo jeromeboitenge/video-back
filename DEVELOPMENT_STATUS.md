@@ -17,14 +17,14 @@ Status reflects implemented code and verification evidence from 2026-11-26.
 ## Verification commands
 
 ```bash
-.venv/bin/python -m pytest                  # 18 tests, including real renders
+.venv/bin/python -m pytest                  # 19 tests, including real renders
 .venv/bin/alembic upgrade head
 ```
 
 ## Known limitations
 
 - Rendering is CPU-bound Python compositing: about 5 s of processing per output second at 1080×1920 on an 8-core machine. Long timelines need patience or reduced resolution.
-- Server text uses system fonts (Liberation/DejaVu on Linux, Arial/Georgia on Windows) unless Manrope is installed or provided through `FONT_DIR`; line wrapping can differ slightly from the browser.
+- Manrope (the editor default) is bundled, so default titles match the editor; Arial/Georgia rely on host fonts (metric-compatible Liberation fonts on Linux). Italic Manrope uses a sans-serif italic fallback, while browsers synthesize an oblique. Line wrapping can differ by a word in edge cases.
 - No reverse playback, speed ramps, transition library beyond fades, LUTs, or chroma key in the renderer (the editor does not offer them either).
 - Media files must be uploaded to the account before server rendering (the editor does this automatically).
 - Docker images and the Compose `app` profile were not built in this environment (no Docker daemon access); the Windows PowerShell scripts were not executed (no Windows host).
