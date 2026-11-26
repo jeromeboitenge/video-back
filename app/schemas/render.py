@@ -3,18 +3,19 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-RENDER_FORMATS = {"video": {"mp4", "webm"}, "image": {"png", "jpeg", "webp"}, "audio": {"m4a", "wav"}}
+RENDER_FORMATS = {"video": {"mp4", "webm", "gif"}, "image": {"png", "jpeg", "webp"}, "frame": {"png", "jpeg", "webp"}, "audio": {"m4a", "wav"}}
 
 
 class RenderRequest(BaseModel):
-    kind: Literal["video", "image", "audio"]
-    format: Literal["mp4", "webm", "png", "jpeg", "webp", "m4a", "wav"]
+    kind: Literal["video", "image", "frame", "audio"]
+    format: Literal["mp4", "webm", "gif", "png", "jpeg", "webp", "m4a", "wav"]
     resolution: float = Field(default=1.0, ge=0.25, le=1.0, description="Fraction of the project canvas size")
     quality: Literal["high", "standard", "draft"] = "standard"
     fps: float | None = Field(default=None, ge=1, le=120, description="Override the project frame rate")
     include_audio: bool = True
     asset_id: str | None = Field(default=None, max_length=100, description="Image asset to export when the project has no image layers")
     background: Literal["transparent", "canvas"] = "transparent"
+    time: float | None = Field(default=None, ge=0, le=86400, description="Timeline time in seconds for frame exports")
 
     @model_validator(mode="after")
     def validate_format(self):
