@@ -15,6 +15,8 @@ from app.models.media_asset import MediaAsset
 from app.models.project import Project
 from app.models.project_image_layer import ProjectImageLayer
 from app.models.project_version import ProjectVersion
+from app.models.render_job import RenderJob
+from app.services.render.jobs import render_path
 from app.models.user import User
 from app.schemas.auth import Credentials, TokenResponse, UserResponse
 from app.schemas.media import MediaAssetResponse
@@ -185,10 +187,17 @@ def delete_project(project_id: str, user: User = Depends(current_user), db: Sess
     project = db.scalar(select(Project).where(Project.id == project_id, Project.owner_id == user.id))
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
+    render_keys = [key for key in db.scalars(select(RenderJob.output_key).where(RenderJob.project_id == project.id)) if key]
     db.execute(delete(ProjectImageLayer).where(ProjectImageLayer.project_id == project.id))
     db.execute(delete(ProjectVersion).where(ProjectVersion.project_id == project.id))
+    db.execute(delete(RenderJob).where(RenderJob.project_id == project.id))
     db.delete(project)
     db.commit()
+    for key in render_keys:
+        try:
+            render_path(key).unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Could not remove export file %s", key)
 
 
 @router.get("/projects/{project_id}/versions", response_model=list[ProjectVersionResponse])
