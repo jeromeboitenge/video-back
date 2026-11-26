@@ -228,3 +228,29 @@ def test_bundled_manrope_matches_editor_default_font():
     assert regular.getname() == ("Manrope", "Regular")
     assert bold.getname() == ("Manrope", "Bold")
     assert bold.getlength("Frameforge") > regular.getlength("Frameforge")
+
+
+def test_gif_and_frame_exports(media_files, session_factory):
+    with TestClient(app) as client:
+        headers = register(client)
+        ids = [upload(client, headers, media_files / n, m) for n, m in (("clip.mp4", "video/mp4"), ("photo.png", "image/png"), ("tone.wav", "audio/wav"))]
+        project_id = client.post("/api/v1/projects", headers=headers, json={"name": "Stills", "document": timeline_document(*ids)}).json()["id"]
+        gif = client.post(f"/api/v1/projects/{project_id}/renders", headers=headers, json={"kind": "video", "format": "gif", "resolution": 0.25, "fps": 30}).json()
+        assert gif["status"] == "queued"
+        # Frame at 2.75 s: the photo clip (image track) is on top after the video clip ended at 2 s.
+        frame = client.post(f"/api/v1/projects/{project_id}/renders", headers=headers, json={"kind": "frame", "format": "jpeg", "time": 2.75, "quality": "high"}).json()
+        assert client.post(f"/api/v1/projects/{project_id}/renders", headers=headers, json={"kind": "frame", "format": "mp4"}).status_code == 422
+        assert run_jobs(session_factory) == 2
+
+        body = client.get(f"/api/v1/renders/{gif['id']}/download", headers=headers)
+        assert body.status_code == 200, client.get(f"/api/v1/renders/{gif['id']}", headers=headers).json()
+        assert body.headers["content-type"] == "image/gif"
+        animation = Image.open(io.BytesIO(body.content))
+        assert animation.format == "GIF" and animation.size == (160, 90)
+        assert animation.n_frames >= 40  # 3.5 s capped at 15 fps
+        assert animation.info.get("loop") == 0
+
+        still = Image.open(io.BytesIO(client.get(f"/api/v1/renders/{frame['id']}/download", headers=headers).content)).convert("RGB")
+        assert still.size == (640, 360)
+        r, g, b = still.getpixel((320, 270))  # below the centered title
+        assert b > 150 and r < 90  # the blue photo, not the monochrome test pattern
