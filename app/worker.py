@@ -1,0 +1,18 @@
+"""Standalone render worker: `python -m app.worker` (use with RENDER_WORKER=external on the API)."""
+import logging
+import signal
+import threading
+
+from app.services.render.jobs import run_worker
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    stop = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    run_worker(stop)
+
+
+if __name__ == "__main__":
+    main()
