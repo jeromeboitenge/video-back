@@ -1,13 +1,43 @@
 # Frameforge API
 
-Python 3.12+ FastAPI service. Run `pip install -e '.[dev,postgres]'`, then `alembic upgrade head`, then `uvicorn app.main:app --reload`. API docs are at `/docs`; health is at `/api/v1/health`.
+FastAPI service for accounts, projects, media storage and server-side rendering. Python 3.12+.
 
-Copy `.env.example` to `.env` and set a private JWT secret for any shared environment. Local development defaults to SQLite. For PostgreSQL, run `docker compose up -d db` and set `DATABASE_URL=postgresql+psycopg://frameforge:frameforge@localhost:5432/frameforge`, then install `.[postgres]`.
+## Run locally
 
-`alembic upgrade head` applies schema migrations for both SQLite and PostgreSQL. The app never changes schema on startup.
+```bash
+scripts/dev.sh                 # Windows: powershell -ExecutionPolicy Bypass -File scripts\dev.ps1
+```
 
-Project responses include an integer `revision`. Clients should include it as `expected_revision` when updating a project or restoring a version. If another client saved first, the API returns `409 project_conflict` with the current revision and does not apply the stale document.
+or manually:
 
-Authenticated media uploads are stored under `MEDIA_ROOT` (default `./media`) using generated storage names. `MEDIA_MAX_BYTES` defaults to 524288000 (500 MiB). Configure a persistent volume for `MEDIA_ROOT` when running the API; media bytes are not stored in the database.
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e '.[dev,postgres]'
+alembic upgrade head
+uvicorn app.main:app --reload
+```
 
-Administrator access is a database-backed role and is never granted through public registration. Provision an administrator from the backend host with `python -m app.cli create-admin admin@example.com`; the command prompts for a password and promotes or resets that account. The dashboard and organization-management API require this role.
+API docs: `/docs`. Health: `/api/v1/health`. Tests: `pytest` (includes real FFmpeg/Pillow renders verified by probing the output).
+
+## Configuration
+
+Copy `.env.example` to `.env` (never commit it). Development defaults to SQLite; staging/production require PostgreSQL, a unique `JWT_SECRET` and explicit CORS origins. For PostgreSQL run `docker compose up -d db` and set `DATABASE_URL=postgresql+psycopg://frameforge:frameforge@localhost:5432/frameforge`. `alembic upgrade head` applies migrations for both databases; the app never changes the schema on startup.
+
+Media uploads are stored under `MEDIA_ROOT` (default `./media`, limit `MEDIA_MAX_BYTES`, 500 MiB). Exports are stored under `RENDER_ROOT` (default `./renders`). Use persistent volumes for both in production.
+
+## Rendering
+
+`POST /api/v1/projects/{id}/renders` queues an export of the saved project (`mp4`, `webm`, `png`, `jpeg`, `webp`, `m4a`, `wav`). Jobs are rows in `render_jobs`, processed by:
+
+- `RENDER_WORKER=embedded` (default): a worker thread inside the API process;
+- `RENDER_WORKER=external`: separate `python -m app.worker` processes (recommended in production; several may run).
+
+FFmpeg is located through `FFMPEG_PATH`, then `PATH`, then the static binary bundled with the `imageio-ffmpeg` dependency. Titles and text layers use system fonts (Liberation/DejaVu on Linux, Arial/Georgia on Windows); put Manrope `.ttf` files in `FONT_DIR` to match the editor's default font exactly.
+
+## Other notes
+
+Project responses include an integer `revision`. Clients send it as `expected_revision` when saving or restoring; a stale save returns `409 project_conflict`.
+
+Administrator access is a database role and is never granted through registration: `python -m app.cli create-admin admin@example.com`.
+
+Deployment (Docker Compose with API + worker, or systemd + nginx) is described in the workspace guide `docs/setup.md`.
