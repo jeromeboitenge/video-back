@@ -219,3 +219,12 @@ def test_failed_render_reports_error(media_files, session_factory, tmp_path):
         failed = client.get(f"/api/v1/renders/{job['id']}", headers=headers).json()
         assert failed["status"] == "failed"
         assert failed["error"]
+
+
+def test_bundled_manrope_matches_editor_default_font():
+    from app.services.render.fonts import load_font
+
+    regular, bold = load_font("Manrope", False, False, 48), load_font(None, True, False, 48)
+    assert regular.getname() == ("Manrope", "Regular")
+    assert bold.getname() == ("Manrope", "Bold")
+    assert bold.getlength("Frameforge") > regular.getlength("Frameforge")
