@@ -37,6 +37,10 @@ def sync_project_image_layers(db: Session, project_id: str, layers: list[ImageLa
             "crop_top": layer.cropTop,
             "crop_right": layer.cropRight,
             "crop_bottom": layer.cropBottom,
+            "mask": layer.mask,
+            "flip_x": layer.flipX,
+            "flip_y": layer.flipY,
+            "paint": layer.paint,
         }
         if row is None:
             db.add(ProjectImageLayer(**values))
@@ -62,17 +66,24 @@ def image_layer_response(row: ProjectImageLayer) -> dict[str, object]:
         "cropTop": row.crop_top,
         "cropRight": row.crop_right,
         "cropBottom": row.crop_bottom,
+        "mask": row.mask,
+        "flipX": row.flip_x,
+        "flipY": row.flip_y,
+        "paint": row.paint,
     }
 
 
 def project_response(project, layer_rows: list[ProjectImageLayer]) -> dict[str, object]:
     document = dict(project.document)
     if layer_rows:
-        document["imageLayers"] = [image_layer_response(row) for row in layer_rows]
+        # Relational rows are authoritative for known fields; any other stored layer fields are preserved.
+        stored = {layer.get("id"): layer for layer in document.get("imageLayers", []) if isinstance(layer, dict)}
+        document["imageLayers"] = [{**stored.get(row.layer_id, {}), **image_layer_response(row)} for row in layer_rows]
     return {
         "id": project.id,
         "name": project.name,
         "document": document,
         "created_at": project.created_at,
         "updated_at": project.updated_at,
+        "revision": project.revision,
     }
