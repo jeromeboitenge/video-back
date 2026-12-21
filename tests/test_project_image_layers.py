@@ -140,6 +140,26 @@ def test_layer_masks_flips_and_paint_flags_survive_a_cloud_round_trip(isolated_t
     assert fetched["futureField"] == {"kept": True}
 
 
+def test_layer_adjustments_and_styles_survive_a_cloud_round_trip(isolated_test_database):
+    user = User(email="layer-fx@example.com", password_hash="test-only")
+    isolated_test_database.add(user)
+    isolated_test_database.flush()
+    adjust = {"brightness": 20, "contrast": -10, "saturation": 35, "hue": 90, "blur": 2}
+    style = {
+        "dropShadow": {"enabled": True, "color": "#000000", "opacity": 0.6, "angle": 135, "distance": 12, "blur": 18},
+        "stroke": {"enabled": True, "color": "#ffffff", "size": 6},
+    }
+    document = {
+        "version": 1,
+        "assets": [{"id": "asset-1", "name": "photo.png", "kind": "image", "mimeType": "image/png", "size": 1}],
+        "imageLayers": [{"id": "layer-1", "assetId": "asset-1", "name": "Photo", "adjust": adjust, "style": style}],
+    }
+    created = create_project_route(ProjectCreate(name="Styled", document=document), user, isolated_test_database)
+    fetched = get_project_route(created["id"], user, isolated_test_database)["document"]["imageLayers"][0]
+    assert fetched["adjust"] == adjust
+    assert fetched["style"] == style
+
+
 def test_project_saves_enforce_expected_revision(isolated_test_database):
     user = User(email="revisions@example.com", password_hash="test-only")
     isolated_test_database.add(user)
