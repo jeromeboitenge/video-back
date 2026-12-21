@@ -78,7 +78,7 @@ def test_project_image_layers_are_validated_saved_and_returned(isolated_test_dat
         created = client.post("/api/v1/projects", headers=headers, json={"name": "Layered poster", "document": document})
         assert created.status_code == 201
         project_id = created.json()["id"]
-        expected_layer = document["imageLayers"][0]
+        expected_layer = {**document["imageLayers"][0], "mask": "none", "flipX": False, "flipY": False, "paint": False}
         assert created.json()["document"]["imageLayers"] == [expected_layer]
 
         saved = client.put(f"/api/v1/projects/{project_id}", headers=headers, json={"name": "Updated poster", "document": document})
