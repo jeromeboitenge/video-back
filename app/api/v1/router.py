@@ -1,9 +1,10 @@
 import logging
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,7 +18,7 @@ from app.models.project_version import ProjectVersion
 from app.models.user import User
 from app.schemas.auth import Credentials, TokenResponse, UserResponse
 from app.schemas.media import MediaAssetResponse
-from app.schemas.project import ProjectCreate, ProjectResponse, ProjectSave, ProjectVersionResponse
+from app.schemas.project import ProjectCreate, ProjectResponse, ProjectRestore, ProjectSave, ProjectVersionResponse
 from app.services.media_storage import display_filename, media_path, save_upload, validate_media_type
 from app.services.project_image_layers import project_response, sync_project_image_layers
 
@@ -149,13 +150,34 @@ def get_project(project_id: str, user: User = Depends(current_user), db: Session
     return project_response(project, rows)
 
 
+def _conflict() -> HTTPException:
+    return HTTPException(status_code=409, detail={
+        "code": "project_conflict",
+        "message": "This project was changed in another session since you last loaded it.",
+    })
+
+
+def _write_project_revision(db: Session, project: Project, name: str, document: dict, expected_revision: int | None) -> None:
+    """Replace the project contents and bump its revision; with an expected revision the write is atomic compare-and-set."""
+    conditions = [Project.id == project.id]
+    if expected_revision is not None:
+        conditions.append(Project.revision == expected_revision)
+    result = db.execute(
+        update(Project).where(*conditions).values(
+            name=name, document=document, revision=Project.revision + 1, updated_at=datetime.now(timezone.utc),
+        ).execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        raise _conflict()
+
+
 @router.put("/projects/{project_id}", response_model=ProjectResponse)
 def save_project(project_id: str, payload: ProjectSave, user: User = Depends(current_user), db: Session = Depends(get_db)):
     project = db.scalar(select(Project).where(Project.id == project_id, Project.owner_id == user.id))
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    project.name = payload.name
-    project.document = payload.document.model_dump(exclude_unset=True)
+    _write_project_revision(db, project, payload.name, payload.document.model_dump(exclude_unset=True), payload.expected_revision)
     sync_project_image_layers(db, project.id, payload.document.imageLayers)
     db.commit()
     db.refresh(project)
@@ -206,7 +228,7 @@ def create_project_version(project_id: str, user: User = Depends(current_user), 
 
 
 @router.post("/projects/{project_id}/versions/{version_id}/restore", response_model=ProjectResponse)
-def restore_project_version(project_id: str, version_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def restore_project_version(project_id: str, version_id: str, user: User = Depends(current_user), db: Session = Depends(get_db), payload: ProjectRestore | None = None):
     project = db.scalar(select(Project).where(Project.id == project_id, Project.owner_id == user.id))
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
@@ -214,8 +236,7 @@ def restore_project_version(project_id: str, version_id: str, user: User = Depen
     if not version:
         raise HTTPException(status_code=404, detail="Project version not found")
     restored = ProjectSave(name=version.name, document=version.document)
-    project.name = restored.name
-    project.document = restored.document.model_dump(exclude_unset=True)
+    _write_project_revision(db, project, restored.name, restored.document.model_dump(exclude_unset=True), payload.expected_revision if payload else None)
     sync_project_image_layers(db, project.id, restored.document.imageLayers)
     db.commit()
     db.refresh(project)
