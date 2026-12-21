@@ -30,3 +30,7 @@ class ProjectImageLayer(Base):
     crop_top: Mapped[float] = mapped_column(Float, nullable=False)
     crop_right: Mapped[float] = mapped_column(Float, nullable=False)
     crop_bottom: Mapped[float] = mapped_column(Float, nullable=False)
+    mask: Mapped[str] = mapped_column(String(16), nullable=False, default="none", server_default="none")
+    flip_x: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    flip_y: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    paint: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")

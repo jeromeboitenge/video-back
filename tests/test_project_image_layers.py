@@ -118,3 +118,69 @@ def test_project_versions_snapshot_list_and_restore_document_and_relational_laye
     row = isolated_test_database.scalar(select(ProjectImageLayer).where(ProjectImageLayer.project_id == project_id))
     assert row.name == "Original cover"
     assert row.opacity == 1
+
+
+def test_layer_masks_flips_and_paint_flags_survive_a_cloud_round_trip(isolated_test_database):
+    user = User(email="layer-fields@example.com", password_hash="test-only")
+    isolated_test_database.add(user)
+    isolated_test_database.flush()
+    document = {
+        "version": 1,
+        "assets": [{"id": "asset-1", "name": "paint.png", "kind": "image", "mimeType": "image/png", "size": 1}],
+        "imageLayers": [{
+            "id": "layer-1", "assetId": "asset-1", "name": "Paint", "blendMode": "color-dodge",
+            "mask": "ellipse", "flipX": True, "paint": True, "futureField": {"kept": True},
+        }],
+    }
+    created = create_project_route(ProjectCreate(name="Layers", document=document), user, isolated_test_database)
+    fetched = get_project_route(created["id"], user, isolated_test_database)["document"]["imageLayers"][0]
+    assert fetched["mask"] == "ellipse"
+    assert fetched["flipX"] is True and fetched["flipY"] is False and fetched["paint"] is True
+    assert fetched["blendMode"] == "color-dodge"
+    assert fetched["futureField"] == {"kept": True}
+
+
+def test_project_saves_enforce_expected_revision(isolated_test_database):
+    user = User(email="revisions@example.com", password_hash="test-only")
+    isolated_test_database.add(user)
+    isolated_test_database.flush()
+    document = {"version": 1}
+    created = create_project_route(ProjectCreate(name="Draft", document=document), user, isolated_test_database)
+    assert created["revision"] == 1
+
+    saved = save_project_route(created["id"], ProjectSave(name="Draft 2", document=document, expected_revision=1), user, isolated_test_database)
+    assert saved["revision"] == 2 and saved["name"] == "Draft 2"
+
+    with pytest.raises(HTTPException) as stale:
+        save_project_route(created["id"], ProjectSave(name="Stale", document=document, expected_revision=1), user, isolated_test_database)
+    assert stale.value.status_code == 409
+    assert stale.value.detail["code"] == "project_conflict"
+    assert get_project_route(created["id"], user, isolated_test_database)["name"] == "Draft 2"
+
+    unconditional = save_project_route(created["id"], ProjectSave(name="Forced", document=document), user, isolated_test_database)
+    assert unconditional["revision"] == 3
+
+
+def test_vector_layers_and_elements_round_trip_without_media(isolated_test_database):
+    user = User(email="vector-layers@example.com", password_hash="test-only")
+    isolated_test_database.add(user)
+    isolated_test_database.flush()
+    shape = {"kind": "heart", "width": 400, "height": 380, "fill": "#ff0000", "stroke": "#ffffff", "strokeWidth": 4}
+    text = {"content": "SALE", "fontFamily": "Impact", "fontSize": 120, "fontWeight": "bold", "italic": False, "color": "#fff", "align": "center", "strokeColor": "#000", "strokeWidth": 2}
+    element = {"id": "el-1", "start": 1, "duration": 3, "x": 0.5, "y": 0.4, "rotation": 0, "opacity": 1, "sticker": {"emoji": "🔥", "size": 200}}
+    document = {
+        "version": 1,
+        "imageLayers": [
+            {"id": "shape-1", "assetId": "", "name": "Heart", "shape": shape},
+            {"id": "text-1", "assetId": "", "name": "Title", "text": text},
+        ],
+        "elements": [element],
+    }
+    created = create_project_route(ProjectCreate(name="Vectors", document=document), user, isolated_test_database)
+    fetched = get_project_route(created["id"], user, isolated_test_database)["document"]
+    assert fetched["imageLayers"][0]["shape"] == shape
+    assert fetched["imageLayers"][1]["text"] == text
+    assert fetched["elements"] == [element]
+
+    with pytest.raises(ValueError):
+        ProjectCreate(name="Bad", document={"version": 1, "imageLayers": [{"id": "x", "assetId": "", "name": "No source"}]})
